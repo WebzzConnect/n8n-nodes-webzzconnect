@@ -247,7 +247,10 @@ test('AC3/AC7/AC8/AC9 + M18a/M21: refusals surface the server message and code; 
 		[422, { message: 'Missing values for: ad_name', error_code: 'missing_variables' }, /^\[422\] Missing values for: ad_name \(missing_variables\)$/],
 		[422, { message: 'Invalid value for: first_name', error_code: 'invalid_variables' }, /^\[422\] Invalid value for: first_name \(invalid_variables\)$/],
 		[422, { message: 'This contact has no email address', error_code: 'contact_no_email' }, /^\[422\] This contact has no email address \(contact_no_email\)$/],
-		[403, { message: 'You need the reply permission in this inbox', error: 'forbidden' }, /^\[403\] .*You need the reply permission in this inbox/],
+		[403, { error: 'insufficient_scope', message: 'The access token does not allow this request' }, /^\[403\] This connection can't send messages: it lacks the Reply permission \(conversations:reply\)\..*\(insufficient_scope\)$/],
+		[403, { error: 'forbidden', message: 'You are not allowed to do this' }, /^\[403\] This connection can't send in this inbox: .*needs the Reply permission in it\. Nothing was sent\. \(forbidden\)$/],
+		[403, { message: 'You are not allowed to do this' }, /\(forbidden\)$/],
+		[403, { error: 'feature_disabled', message: 'Your plan does not include this' }, /^\[403\] Your plan does not include this \(feature_disabled\)$/],
 		[404, { error: 'Resource could not be found' }, /^Not found: check the inbox, contact and template IDs belong to this account\. Nothing was sent$/],
 	];
 	for (const [status, body, expected] of cases) {
@@ -325,4 +328,81 @@ test('AC6: WhatsApp template send and plain conversation create build the same r
 		assert.equal(body.message.content, 'hello');
 		assert.equal('template_params' in body.message, false);
 	}
+});
+
+test('AC7: a 403 keeps the server\'s words in the description', async () => {
+	const { error } = await failure({}, { handler: () => refusal(403, { error: 'insufficient_scope', message: 'The access token does not allow this request' }) });
+	assert.equal(error.description, 'WebzzConnect answered: The access token does not allow this request');
+});
+
+// --- AC5: the example workflow (deal_created -> WhatsApp template -> email template) ---
+
+test('AC5: the example workflow\'s sends use real parameters and build the expected requests', async () => {
+	const workflow = require('../examples/lead-whatsapp-and-email.json');
+	const trigger = workflow.nodes.find((n) => n.type.endsWith('.webzzConnectTrigger'));
+	assert.deepEqual(trigger.parameters.events, ['deal_created']);
+	assert.ok(trigger.webhookId);
+	const sends = workflow.nodes.filter((n) => n.type === '@webzzconnect/n8n-nodes-webzzconnect.webzzConnect');
+	assert.deepEqual(sends.map((n) => n.parameters.resource), ['whatsAppTemplate', 'emailTemplate']);
+	assert.deepEqual(workflow.connections[trigger.name].main[0].map((c) => c.node), [sends[0].name]);
+	assert.deepEqual(workflow.connections[sends[0].name].main[0].map((c) => c.node), [sends[1].name]);
+
+	// Every parameter the example sets exists for its resource at its node version.
+	const known = (resource, typeVersion) =>
+		new Set(
+			description.properties
+				.filter((p) => {
+					const show = p.displayOptions?.show ?? {};
+					if (show.resource && !show.resource.includes(resource)) return false;
+					const version = show['@version'];
+					if (!version) return true;
+					return version.some((v) => (typeof v === 'object' ? typeVersion >= v._cnd.gte : v === typeVersion));
+				})
+				.map((p) => p.name),
+		);
+	for (const send of sends) {
+		const names = known(send.parameters.resource, send.typeVersion);
+		for (const key of Object.keys(send.parameters)) assert.ok(names.has(key), `${send.name}: ${key}`);
+		assert.equal(description.version.includes(send.typeVersion), true);
+	}
+
+	// n8n evaluates the expressions; here the deal_created contact (id 9, name Dana) stands in.
+	const evaluate = (value) => {
+		if (typeof value === 'string' && value.startsWith('=')) {
+			if (value.includes('.contact.id')) return '9';
+			if (value.includes('.contact.name')) return 'Dana';
+			assert.fail(`unexpected expression ${value}`);
+		}
+		if (value && typeof value === 'object' && !Array.isArray(value)) {
+			return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === 'schema' ? v : evaluate(v)]));
+		}
+		return value;
+	};
+	const bodies = [];
+	for (const send of sends) {
+		const parameters = { ...evaluate(send.parameters), inboxId: send.parameters.resource === 'emailTemplate' ? '3' : '4' };
+		const inbox = { id: 4, channel_type: 'Channel::Whatsapp', message_templates: [{ name: 'welcome_lead', language: 'en', category: 'MARKETING', status: 'APPROVED', components: [{ type: 'BODY', text: 'Hi {{1}}, thanks for your interest!' }] }] };
+		const { ctx, calls } = context({
+			parameters,
+			typeVersion: send.typeVersion,
+			handler: (method, path) => (path === '/inboxes' ? { payload: [inbox] } : { id: 8 }),
+		});
+		await new WebzzConnect().execute.call(ctx);
+		bodies.push(posts(calls)[0].body);
+	}
+	assert.deepEqual(bodies, [
+		{
+			inbox_id: '4',
+			contact_id: '9',
+			message: {
+				content: 'Hi Dana, thanks for your interest!',
+				template_params: { name: 'welcome_lead', category: 'MARKETING', language: 'en', processed_params: { body: { 1: 'Dana' } } },
+			},
+		},
+		{
+			inbox_id: '3',
+			contact_id: '9',
+			message: { template_params: { name: 'welcome_email', processed_params: { body: { first_name: 'Dana' } } } },
+		},
+	]);
 });

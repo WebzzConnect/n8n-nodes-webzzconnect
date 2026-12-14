@@ -148,6 +148,7 @@ Pick an email inbox and one of its templates, set the contact (for example the c
 | `assign_no_target` | No person or virtual agent was chosen (or the ID was 0). | Pick one, or use Unassign. |
 | `[422] template_not_found` | The inbox has no email template with this name (Email Template Send). | Pick the template from the list, or check its name. Nothing was sent. |
 | `[422] missing_variables`, `invalid_variables` | A template variable has no value, or a value WebzzConnect can't render. The message names the variables. | Fill or fix the named variables. Nothing was sent. |
+| `[403] insufficient_scope`, `[403] forbidden` on Email Template Send | The connection lacks the Reply permission (`conversations:reply`), or access to the inbox. The node names which. | Add the permission or inbox access to the API key, or reconnect OAuth. Nothing was sent. |
 | `[422] contact_no_email` | The contact has no email address (Email Template Send). | Add an email address to the contact. Nothing was sent. |
 | `[422]` on a contact | The contact may exist but this virtual agent sees only the contacts of conversations it handles. | Use an account key or an "as me" connection. |
 

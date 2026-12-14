@@ -864,6 +864,14 @@ async function fetchEmailTemplates(this: Ctx, inboxId: unknown): Promise<EmailTe
 	return templates.filter((template) => (template.source ?? 'local') === 'local');
 }
 
+/** A 403 on the email send names the permission it takes (WebzzConnect answers with a generic refusal). */
+const EMAIL_SEND_FORBIDDEN: Record<string, string> = {
+	insufficient_scope:
+		"[403] This connection can't send messages: it lacks the Reply permission (conversations:reply). Add it to the API key, or reconnect OAuth and approve it. Nothing was sent. (insufficient_scope)",
+	forbidden:
+		"[403] This connection can't send in this inbox: an API key needs access to the inbox, and a person or virtual agent needs the Reply permission in it. Nothing was sent. (forbidden)",
+};
+
 const isBlank = (value: unknown) =>
 	value === undefined || value === null || String(value).trim() === '';
 
@@ -927,7 +935,20 @@ async function sendEmailTemplate(this: IExecuteFunctions, i: number): Promise<ID
 	try {
 		return asObject(await wzRawRequest.call(this, 'POST', '/conversations', { body }));
 	} catch (error) {
-		if (readErrorInfo(error).status === 404) {
+		const info = readErrorInfo(error);
+		// Other coded 403s (e.g. feature_disabled: the plan) keep their own message below.
+		const code = String(info.body?.error_code ?? info.body?.error ?? '') || 'forbidden';
+		const forbidden = info.status === 403 ? EMAIL_SEND_FORBIDDEN[code] : undefined;
+		if (forbidden) {
+			const apiError = new NodeApiError(this.getNode(), error as JsonObject, {
+				message: forbidden,
+				httpCode: '403',
+				itemIndex: i,
+			});
+			apiError.description = `WebzzConnect answered: ${info.message}`;
+			throw apiError;
+		}
+		if (info.status === 404) {
 			throw new NodeApiError(this.getNode(), error as JsonObject, {
 				message:
 					'Not found: check the inbox, contact and template IDs belong to this account. Nothing was sent',
