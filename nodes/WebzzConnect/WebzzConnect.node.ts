@@ -852,12 +852,16 @@ interface EmailTemplate {
 
 const EMAIL_INBOX_LABEL = 'Email Inbox Name or ID';
 
-/** The email templates of an inbox, every source. The inbox id is checked before it enters the path. */
+/**
+ * The sendable email templates of an inbox. WebzzConnect sends only its own (`local`) templates, so
+ * templates synced from a provider are left out. The inbox id is checked before it enters the path.
+ */
 async function fetchEmailTemplates(this: Ctx, inboxId: unknown): Promise<EmailTemplate[]> {
 	const id = pathId.call(this, inboxId, EMAIL_INBOX_LABEL);
-	return asArray(
+	const templates = asArray(
 		await wzApiRequest.call(this, 'GET', `/inboxes/${id}/email_templates`),
 	) as EmailTemplate[];
+	return templates.filter((template) => (template.source ?? 'local') === 'local');
 }
 
 const isBlank = (value: unknown) =>

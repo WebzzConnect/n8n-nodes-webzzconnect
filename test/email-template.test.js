@@ -19,7 +19,8 @@ const INBOXES = [
 ];
 const EMAIL_TEMPLATES = [
 	{ id: 1, inbox_id: 3, source: 'local', name: 'welcome_email', subject: 'Welcome {{first_name}}', variables: ['first_name', 'ad_name'] },
-	{ id: 2, inbox_id: 3, source: 'brevo', name: 'plain_news', subject: 'News', variables: [] },
+	{ id: 2, inbox_id: 3, source: 'brevo', name: 'synced_promo', subject: 'Promo {{code}}', variables: ['code'] },
+	{ id: 3, inbox_id: 3, source: 'local', name: 'local_news', subject: 'News', variables: [] },
 ];
 
 function refusal(status, body) {
@@ -142,12 +143,12 @@ test('AC4: email sends list only email inboxes, WhatsApp sends only WhatsApp inb
 	assert.deepEqual(await methods.getWhatsAppInboxes.call(ctx), [{ name: 'Sales WhatsApp', value: '4' }]);
 });
 
-test('templates: listed from the inbox, every source, value = the name', async () => {
+test('templates: the inbox\'s local templates (the ones WebzzConnect sends), value = the name', async () => {
 	const { ctx, calls } = context({ parameters: { inboxId: '3' }, handler: () => ({ payload: EMAIL_TEMPLATES }) });
 	const options = await new WebzzConnect().methods.loadOptions.getEmailTemplates.call(ctx);
 	assert.deepEqual(options.map((o) => [o.name, o.value]), [
 		['welcome_email', 'welcome_email'],
-		['plain_news', 'plain_news'],
+		['local_news', 'local_news'],
 	]);
 	assert.deepEqual(apiCalls(calls).map((c) => `${c.method} ${c.url}`), [`GET ${ACCOUNT}/inboxes/3/email_templates`]);
 	const empty = context({ parameters: { inboxId: '' } });
@@ -163,7 +164,8 @@ test('AC2: the mapper has one required string field per variable, named as writt
 	const fields = await load('welcome_email');
 	assert.deepEqual(fields.map((f) => [f.id, f.displayName]), [['first_name', 'first_name'], ['ad_name', 'ad_name']]);
 	assert.ok(fields.every((f) => f.type === 'string' && f.required && f.display));
-	assert.deepEqual(await load('plain_news'), []);
+	assert.deepEqual(await load('local_news'), []);
+	assert.deepEqual(await load('synced_promo'), []);
 	assert.deepEqual(await load('unknown'), []);
 });
 
