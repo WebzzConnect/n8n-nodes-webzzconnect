@@ -232,10 +232,13 @@ test('M18b: a path-steering inbox or contact fails the item with zero requests',
 	}
 });
 
-test('a missing template name fails the item with zero requests', async () => {
-	const { error, calls } = await failure({ template: '' });
-	assert.match(error.message, /Template Name or ID/);
-	assert.equal(calls.length, 0);
+test('a blank template name is left to the server: its template_not_found passes through', async () => {
+	const { error, calls } = await failure(
+		{ template: '  ' },
+		{ handler: () => refusal(422, { message: 'No email template named  in this inbox', error_code: 'template_not_found' }) },
+	);
+	assert.equal(posts(calls)[0].body.message.template_params.name, '');
+	assert.match(error.message, /\(template_not_found\)$/);
 });
 
 test('AC3/AC7/AC8/AC9 + M18a/M21: refusals surface the server message and code; one POST only; no secrets', async () => {

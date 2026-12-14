@@ -910,14 +910,8 @@ function emailTemplateValues(this: IExecuteFunctions, i: number): Record<string,
 async function sendEmailTemplate(this: IExecuteFunctions, i: number): Promise<IDataObject> {
 	const inboxId = pathId.call(this, this.getNodeParameter('inboxId', i), EMAIL_INBOX_LABEL);
 	const contactId = idParam.call(this, 'contactId', i);
+	// A blank name is left to the server, which refuses it as template_not_found.
 	const name = String(this.getNodeParameter('template', i) ?? '').trim();
-	if (!name) {
-		throw new NodeOperationError(
-			this.getNode(),
-			"Choose a template from the 'Template Name or ID' list, or give its name as written in WebzzConnect",
-			{ itemIndex: i },
-		);
-	}
 	const values = emailTemplateValues.call(this, i);
 
 	const body: IDataObject = {
