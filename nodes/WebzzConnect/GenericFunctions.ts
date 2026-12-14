@@ -84,6 +84,8 @@ export interface ErrorInfo {
 	status?: number;
 	message: string;
 	retryAfter?: string;
+	/** The scopes a 403 insufficient_scope challenge names (WWW-Authenticate `scope="a b"`). */
+	missingScopes?: string[];
 	body?: IDataObject;
 }
 
@@ -285,11 +287,14 @@ export function readErrorInfo(error: unknown): ErrorInfo {
 
 	const headers = (response?.headers ?? {}) as IDataObject;
 	const retryAfter = headers['retry-after'] ?? headers['Retry-After'];
+	const challenge = String(headers['www-authenticate'] ?? headers['WWW-Authenticate'] ?? '');
+	const scopeList = /scope="([^"]*)"/.exec(challenge)?.[1].trim();
 
 	return {
 		status: Number.isFinite(status) ? status : undefined,
 		message: message || err.description || err.message || 'WebzzConnect gave no details about what went wrong',
 		retryAfter: retryAfter !== undefined ? String(retryAfter) : undefined,
+		missingScopes: scopeList ? scopeList.split(/\s+/) : undefined,
 		body: bodyObject,
 	};
 }

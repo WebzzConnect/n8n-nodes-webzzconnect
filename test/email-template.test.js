@@ -23,8 +23,8 @@ const EMAIL_TEMPLATES = [
 	{ id: 3, inbox_id: 3, source: 'local', name: 'local_news', subject: 'News', variables: [] },
 ];
 
-function refusal(status, body) {
-	return { httpCode: String(status), message: `status ${status}`, response: { status, data: body } };
+function refusal(status, body, headers = {}) {
+	return { httpCode: String(status), message: `status ${status}`, response: { status, data: body, headers } };
 }
 
 // Like n8n, extractValue turns a resource locator value into its value.
@@ -247,8 +247,9 @@ test('AC3/AC7/AC8/AC9 + M18a/M21: refusals surface the server message and code; 
 		[422, { message: 'Missing values for: ad_name', error_code: 'missing_variables' }, /^\[422\] Missing values for: ad_name \(missing_variables\)$/],
 		[422, { message: 'Invalid value for: first_name', error_code: 'invalid_variables' }, /^\[422\] Invalid value for: first_name \(invalid_variables\)$/],
 		[422, { message: 'This contact has no email address', error_code: 'contact_no_email' }, /^\[422\] This contact has no email address \(contact_no_email\)$/],
-		[403, { error: 'insufficient_scope', message: 'The access token does not allow this request' }, /^\[403\] This connection can't send messages: it lacks the Reply permission \(conversations:reply\)\..*\(insufficient_scope\)$/],
-		[403, { error: 'forbidden', message: 'You are not allowed to do this' }, /^\[403\] This connection can't send in this inbox: .*needs the Reply permission in it\. Nothing was sent\. \(forbidden\)$/],
+		[403, { error: 'insufficient_scope', message: 'The access token does not allow this request' }, /^\[403\] This connection can't send this email: its access lacks conversations:reply and contacts:view\..*\(insufficient_scope\)$/],
+		[403, { error: 'forbidden', message: 'You are not allowed to do this' }, /^\[403\] This connection can't send in this inbox\. .*reply and contacts view permissions.*this inbox in its list\. Nothing was sent\. \(forbidden\)$/],
+		[403, { error: 'forbidden', message: 'Your role does not allow this request' }, /\(forbidden\)$/],
 		[403, { message: 'You are not allowed to do this' }, /\(forbidden\)$/],
 		[403, { error: 'feature_disabled', message: 'Your plan does not include this' }, /^\[403\] Your plan does not include this \(feature_disabled\)$/],
 		[404, { error: 'Resource could not be found' }, /^Not found: check the inbox, contact and template IDs belong to this account\. Nothing was sent$/],
@@ -405,4 +406,16 @@ test('AC5: the example workflow\'s sends use real parameters and build the expec
 			message: { template_params: { name: 'welcome_email', processed_params: { body: { first_name: 'Dana' } } } },
 		},
 	]);
+});
+
+test('AC7: insufficient_scope names exactly the scopes the WWW-Authenticate challenge lists', async () => {
+	const body = { error: 'insufficient_scope', message: 'The access token does not allow this request' };
+	const lacks = async (header) => {
+		const { error, calls } = await failure({}, { handler: () => refusal(403, body, { 'www-authenticate': header }) });
+		assert.equal(posts(calls).length, 1);
+		return /its access lacks (.*?)\. Add/.exec(error.message)[1];
+	};
+	assert.equal(await lacks('Bearer error="insufficient_scope", scope="contacts:view"'), 'contacts:view');
+	assert.equal(await lacks('Bearer error="insufficient_scope", scope="conversations:reply contacts:view", resource_metadata="https://x/.well-known/oauth-protected-resource"'), 'conversations:reply, contacts:view');
+	assert.equal(await lacks('Bearer error="insufficient_scope"'), 'conversations:reply and contacts:view');
 });

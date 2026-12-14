@@ -864,13 +864,24 @@ async function fetchEmailTemplates(this: Ctx, inboxId: unknown): Promise<EmailTe
 	return templates.filter((template) => (template.source ?? 'local') === 'local');
 }
 
-/** A 403 on the email send names the permission it takes (WebzzConnect answers with a generic refusal). */
-const EMAIL_SEND_FORBIDDEN: Record<string, string> = {
-	insufficient_scope:
-		"[403] This connection can't send messages: it lacks the Reply permission (conversations:reply). Add it to the API key, or reconnect OAuth and approve it. Nothing was sent. (insufficient_scope)",
-	forbidden:
-		"[403] This connection can't send in this inbox: an API key needs access to the inbox, and a person or virtual agent needs the Reply permission in it. Nothing was sent. (forbidden)",
-};
+/**
+ * A 403 on the email send says what the send needs. Sending to a contact takes the Reply permission
+ * (conversations:reply) and reading that contact (contacts:view), in an inbox the connection may use.
+ * insufficient_scope names the missing scopes in its WWW-Authenticate challenge; forbidden (a role
+ * without the permission, or an inbox-limited key) does not say which, so the needs are listed.
+ */
+function emailSendForbidden(code: string, missingScopes: string[] | undefined): string | undefined {
+	if (code === 'insufficient_scope') {
+		const scopes = missingScopes?.length
+			? missingScopes.join(', ')
+			: 'conversations:reply and contacts:view';
+		return `[403] This connection can't send this email: its access lacks ${scopes}. Add the missing scopes to the API key, or reconnect OAuth and approve them. Nothing was sent. (insufficient_scope)`;
+	}
+	if (code === 'forbidden') {
+		return "[403] This connection can't send in this inbox. A person or virtual agent needs the reply and contacts view permissions in their role and access to the inbox; an inbox-limited API key needs this inbox in its list. Nothing was sent. (forbidden)";
+	}
+	return undefined;
+}
 
 const isBlank = (value: unknown) =>
 	value === undefined || value === null || String(value).trim() === '';
@@ -938,7 +949,8 @@ async function sendEmailTemplate(this: IExecuteFunctions, i: number): Promise<ID
 		const info = readErrorInfo(error);
 		// Other coded 403s (e.g. feature_disabled: the plan) keep their own message below.
 		const code = String(info.body?.error_code ?? info.body?.error ?? '') || 'forbidden';
-		const forbidden = info.status === 403 ? EMAIL_SEND_FORBIDDEN[code] : undefined;
+		const forbidden =
+			info.status === 403 ? emailSendForbidden(code, info.missingScopes) : undefined;
 		if (forbidden) {
 			const apiError = new NodeApiError(this.getNode(), error as JsonObject, {
 				message: forbidden,
