@@ -878,7 +878,7 @@ function emailSendForbidden(code: string, missingScopes: string[] | undefined): 
 		return `[403] This connection can't send this email: its access lacks ${scopes}. Add the missing scopes to the API key, or reconnect OAuth and approve them. Nothing was sent. (insufficient_scope)`;
 	}
 	if (code === 'forbidden') {
-		return "[403] This connection can't send in this inbox. A person or virtual agent needs the reply and contacts view permissions in their role and access to the inbox; an inbox-limited API key needs this inbox in its list. Nothing was sent. (forbidden)";
+		return "[403] This connection can't send in this inbox. For a person or a virtual agent, its role needs Reply on Conversations and View on Contacts, plus access to this inbox. For an inbox-limited API key, add this inbox to the key. Nothing was sent. (forbidden)";
 	}
 	return undefined;
 }

@@ -248,7 +248,7 @@ test('AC3/AC7/AC8/AC9 + M18a/M21: refusals surface the server message and code; 
 		[422, { message: 'Invalid value for: first_name', error_code: 'invalid_variables' }, /^\[422\] Invalid value for: first_name \(invalid_variables\)$/],
 		[422, { message: 'This contact has no email address', error_code: 'contact_no_email' }, /^\[422\] This contact has no email address \(contact_no_email\)$/],
 		[403, { error: 'insufficient_scope', message: 'The access token does not allow this request' }, /^\[403\] This connection can't send this email: its access lacks conversations:reply and contacts:view\..*\(insufficient_scope\)$/],
-		[403, { error: 'forbidden', message: 'You are not allowed to do this' }, /^\[403\] This connection can't send in this inbox\. .*reply and contacts view permissions.*this inbox in its list\. Nothing was sent\. \(forbidden\)$/],
+		[403, { error: 'forbidden', message: 'You are not allowed to do this' }, /^\[403\] This connection can't send in this inbox\. For a person or a virtual agent, its role needs Reply on Conversations and View on Contacts, plus access to this inbox\. For an inbox-limited API key, add this inbox to the key\. Nothing was sent\. \(forbidden\)$/],
 		[403, { error: 'forbidden', message: 'Your role does not allow this request' }, /\(forbidden\)$/],
 		[403, { message: 'You are not allowed to do this' }, /\(forbidden\)$/],
 		[403, { error: 'feature_disabled', message: 'Your plan does not include this' }, /^\[403\] Your plan does not include this \(feature_disabled\)$/],

@@ -149,7 +149,7 @@ Pick an email inbox and one of its templates, set the contact (for example the c
 | `[422] template_not_found` | The inbox has no email template with this name (Email Template Send). | Pick the template from the list, or check its name. Nothing was sent. |
 | `[422] missing_variables`, `invalid_variables` | A template variable has no value, or a value WebzzConnect can't render. The message names the variables. | Fill or fix the named variables. Nothing was sent. |
 | `[403] insufficient_scope` on Email Template Send | The API key or OAuth connection lacks a scope the send needs: `conversations:reply`, and `contacts:view` to read the contact. The node names the missing ones. | Add them to the API key, or reconnect OAuth and approve them. Nothing was sent. |
-| `[403] forbidden` on Email Template Send | A person or virtual agent lacks the reply or contacts view permission, or access to the inbox; or an inbox-limited API key doesn't include this inbox. | Change the role or inbox access, or the key's inboxes. Nothing was sent. |
+| `[403] forbidden` on Email Template Send | The role of a person or virtual agent lacks Reply on Conversations or View on Contacts, or access to the inbox; or an inbox-limited API key doesn't include this inbox. | Change the role or inbox access, or add the inbox to the key. Nothing was sent. |
 | `[422] contact_no_email` | The contact has no email address (Email Template Send). | Add an email address to the contact. Nothing was sent. |
 | `[422]` on a contact | The contact may exist but this virtual agent sees only the contacts of conversations it handles. | Use an account key or an "as me" connection. |
 
