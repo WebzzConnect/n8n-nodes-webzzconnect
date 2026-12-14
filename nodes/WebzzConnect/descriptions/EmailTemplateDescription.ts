@@ -70,7 +70,7 @@ export const emailTemplateFields: INodeProperties[] = [
 		displayOptions: { show: show(['send']) },
 		description:
 			'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
-		hint: "Email templates of the chosen inbox. For this field the ID is the template's name as written in WebzzConnect, e.g. welcome_email",
+		hint: "Email templates of the chosen inbox. Here the ID is the template's name as written in WebzzConnect, e.g. welcome_email",
 	},
 	{
 		displayName: EMAIL_VARIABLES_NOTICE,
