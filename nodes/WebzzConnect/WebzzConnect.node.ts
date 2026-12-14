@@ -8,6 +8,7 @@ import type {
 	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
+	JsonObject,
 	ResourceMapperFields,
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
@@ -15,6 +16,10 @@ import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workf
 import { contactFields, contactOperations } from './descriptions/ContactDescription';
 import { conversationFields, conversationOperations } from './descriptions/ConversationDescription';
 import { dealFields, dealOperations } from './descriptions/DealDescription';
+import {
+	emailTemplateFields,
+	emailTemplateOperations,
+} from './descriptions/EmailTemplateDescription';
 import {
 	whatsAppTemplateFields,
 	whatsAppTemplateOperations,
@@ -838,6 +843,104 @@ async function sendWhatsAppTemplate(this: IExecuteFunctions, i: number): Promise
 	return conversation;
 }
 
+interface EmailTemplate {
+	name?: string;
+	subject?: string;
+	source?: string;
+	variables?: string[];
+}
+
+const EMAIL_INBOX_LABEL = 'Email Inbox Name or ID';
+
+/** The email templates of an inbox, every source. The inbox id is checked before it enters the path. */
+async function fetchEmailTemplates(this: Ctx, inboxId: unknown): Promise<EmailTemplate[]> {
+	const id = pathId.call(this, inboxId, EMAIL_INBOX_LABEL);
+	return asArray(
+		await wzApiRequest.call(this, 'GET', `/inboxes/${id}/email_templates`),
+	) as EmailTemplate[];
+}
+
+const isBlank = (value: unknown) =>
+	value === undefined || value === null || String(value).trim() === '';
+
+/**
+ * The variable values to send: the name/value pairs when any are filled (an expression-mapped
+ * template), otherwise the mapper's fields. Every variable must have a value, checked before any
+ * request: the error names the variable, never a value.
+ */
+function emailTemplateValues(this: IExecuteFunctions, i: number): Record<string, string> {
+	const empty = (name: string) =>
+		new NodeOperationError(
+			this.getNode(),
+			`Variable '${name}' is empty. Every template variable needs a value. Nothing was sent for this item`,
+			{ itemIndex: i },
+		);
+	const values: Record<string, string> = {};
+
+	const pairs = (this.getNodeParameter('variables.values', i, []) as IDataObject[]).filter(
+		(entry) => !isBlank(entry.name),
+	);
+	if (pairs.length > 0) {
+		for (const entry of pairs) {
+			const name = String(entry.name).trim();
+			if (isBlank(entry.value)) throw empty(name);
+			values[name] = String(entry.value);
+		}
+		return values;
+	}
+
+	const mapper = this.getNodeParameter('templateFields', i, {}) as IDataObject;
+	const mapped = (mapper.value as IDataObject | null) ?? {};
+	const schema = (mapper.schema as Array<{ id?: string }> | undefined) ?? [];
+	const names = new Set([
+		...schema.map((field) => String(field.id ?? '')).filter(Boolean),
+		...Object.keys(mapped),
+	]);
+	for (const name of names) {
+		if (isBlank(mapped[name])) throw empty(name);
+		values[name] = String(mapped[name]);
+	}
+	return values;
+}
+
+async function sendEmailTemplate(this: IExecuteFunctions, i: number): Promise<IDataObject> {
+	const inboxId = pathId.call(this, this.getNodeParameter('inboxId', i), EMAIL_INBOX_LABEL);
+	const contactId = idParam.call(this, 'contactId', i);
+	const name = String(this.getNodeParameter('template', i) ?? '').trim();
+	if (!name) {
+		throw new NodeOperationError(
+			this.getNode(),
+			"Choose a template from the 'Template Name or ID' list, or give its name as written in WebzzConnect",
+			{ itemIndex: i },
+		);
+	}
+	const values = emailTemplateValues.call(this, i);
+
+	const body: IDataObject = {
+		inbox_id: inboxId,
+		contact_id: contactId,
+		message: { template_params: { name, processed_params: { body: values } } },
+	};
+	const status = this.getNodeParameter('initialStatus', i, '') as string;
+	if (status) body.status = status;
+
+	// The server decides everything else (template, variables, email address, permission, tenant):
+	// its refusals pass through, and an id it can't see reads as not found.
+	try {
+		return asObject(await wzRawRequest.call(this, 'POST', '/conversations', { body }));
+	} catch (error) {
+		if (readErrorInfo(error).status === 404) {
+			throw new NodeApiError(this.getNode(), error as JsonObject, {
+				message:
+					'Not found: check the inbox, contact and template IDs belong to this account. Nothing was sent',
+				httpCode: '404',
+				itemIndex: i,
+			});
+		}
+		return handleApiError.call(this, error);
+	}
+}
+
 /** The Simplify mapping of a read operation, or undefined when the operation has none. */
 function simplifierFor(
 	resource: string,
@@ -879,7 +982,8 @@ export class WebzzConnect implements INodeType {
 		version: [1, 1.1, 1.2],
 		defaultVersion: 1.2,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Work with contacts, deals, conversations and WhatsApp templates in WebzzConnect',
+		description:
+			'Work with contacts, deals, conversations, WhatsApp templates and email templates in WebzzConnect',
 		defaults: { name: 'WebzzConnect' },
 		usableAsTool: true,
 		inputs: [NodeConnectionTypes.Main],
@@ -908,6 +1012,7 @@ export class WebzzConnect implements INodeType {
 					{ name: 'Contact', value: 'contact' },
 					{ name: 'Conversation', value: 'conversation' },
 					{ name: 'Deal', value: 'deal' },
+					{ name: 'Email Template', value: 'emailTemplate' },
 					{ name: 'WhatsApp Template', value: 'whatsAppTemplate' },
 				],
 				default: 'contact',
@@ -921,6 +1026,8 @@ export class WebzzConnect implements INodeType {
 			...conversationFields,
 			...whatsAppTemplateOperations,
 			...whatsAppTemplateFields,
+			...emailTemplateOperations,
+			...emailTemplateFields,
 		],
 	};
 
@@ -1073,6 +1180,26 @@ export class WebzzConnect implements INodeType {
 					})),
 				};
 			},
+
+			async getEmailTemplateFields(this: ILoadOptionsFunctions): Promise<ResourceMapperFields> {
+				const inboxId = this.getCurrentNodeParameter('inboxId');
+				const name = String(this.getCurrentNodeParameter('template') ?? '');
+				if (isBlank(inboxId) || !name) return { fields: [] };
+				const template = (await fetchEmailTemplates.call(this, inboxId)).find(
+					(entry) => entry.name === name,
+				);
+				return {
+					fields: (template?.variables ?? []).map((variable) => ({
+						id: variable,
+						displayName: variable,
+						required: true,
+						defaultMatch: false,
+						canBeUsedToMatch: false,
+						display: true,
+						type: 'string',
+					})),
+				};
+			},
 		},
 
 		loadOptions: {
@@ -1178,6 +1305,23 @@ export class WebzzConnect implements INodeType {
 				return inboxes
 					.filter((inbox) => inbox.channel_type === 'Channel::Whatsapp')
 					.map((inbox) => ({ name: String(inbox.name), value: String(inbox.id) }));
+			},
+
+			async getEmailInboxes(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				const inboxes = await fetchInboxes.call(this);
+				return inboxes
+					.filter((inbox) => inbox.channel_type === 'Channel::Email')
+					.map((inbox) => ({ name: String(inbox.name), value: String(inbox.id) }));
+			},
+
+			async getEmailTemplates(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				const inboxId = this.getCurrentNodeParameter('inboxId');
+				if (isBlank(inboxId)) return [];
+				return (await fetchEmailTemplates.call(this, inboxId)).map((template) => ({
+					name: String(template.name),
+					value: String(template.name),
+					description: template.subject ? String(template.subject).slice(0, 200) : undefined,
+				}));
 			},
 
 			async getWhatsAppTemplates(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
@@ -1367,6 +1511,8 @@ export class WebzzConnect implements INodeType {
 					}
 				} else if (resource === 'whatsAppTemplate' && operation === 'send') {
 					result = await sendWhatsAppTemplate.call(this, i);
+				} else if (resource === 'emailTemplate' && operation === 'send') {
+					result = await sendEmailTemplate.call(this, i);
 				}
 
 				let cleaned = stripInternalKeys(result);

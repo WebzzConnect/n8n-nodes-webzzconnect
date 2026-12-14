@@ -1,6 +1,6 @@
 # @webzzconnect/n8n-nodes-webzzconnect
 
-This is an n8n community node package for [WebzzConnect](https://app.webzz.io), the omnichannel inbox, CRM and chatbot platform for small businesses. It lets you manage contacts, deals, conversations and WhatsApp templates from your n8n workflows, and start workflows instantly when something happens in WebzzConnect.
+This is an n8n community node package for [WebzzConnect](https://app.webzz.io), the omnichannel inbox, CRM and chatbot platform for small businesses. It lets you manage contacts, deals and conversations, and send WhatsApp and email templates, from your n8n workflows, and start workflows instantly when something happens in WebzzConnect.
 
 [n8n](https://n8n.io/) is a [fair-code licensed](https://docs.n8n.io/sustainable-use-license/) workflow automation platform.
 
@@ -93,6 +93,9 @@ Deal outputs and deal trigger events carry `original_source` (`kind`, `id`, `nam
 **WhatsApp Template**
 - Send: choose a WhatsApp inbox, a contact and an approved template, then fill the fields that appear for the template: header text or media URL, body variables (numbered or named), URL button variables and the copy-code coupon. If the template is set by an expression, fill **Body Variables** in order instead. The message is created in the contact's open conversation, or in a new one.
 
+**Email Template**
+- Send: choose an email inbox, a contact with an email address and one of the inbox's email templates, then fill the **Template Variables**: one field per variable of the template. If the template is set by an expression, fill **Variables (Expression-Mapped Template)** with each variable's name and value instead. Every variable needs a value: an empty one fails the item and nothing is sent. See [Send an email template](#send-an-email-template).
+
 **Custom API Call**
 - For an endpoint the node doesn't cover, pick **Custom API Call** in the node's actions. It opens an HTTP Request node. Set **Authentication** to *Predefined Credential Type*, choose **WebzzConnect API** (or **WebzzConnect OAuth2 API**), and call `https://app.webzz.io/api/v1/accounts/<account id>/...`.
 
@@ -120,6 +123,10 @@ Activating the workflow registers the n8n webhook address in WebzzConnect; deact
 
 The connected person or virtual agent needs access to the data behind each event, otherwise activation fails with a message naming the missing permission.
 
+## Send an email template
+
+Pick an email inbox and one of its templates, set the contact (for example the contact ID from a WebzzConnect Trigger `deal_created`), and fill each variable with an n8n expression: from the trigger, `{{ $json.contact.name || 'there' }}`, or from the contact after a Get Contact step, `{{ $('Get Contact').item.json.name || 'there' }}`. The `|| 'there'` part is the value used when the field is empty. The `{{contact.name}}` syntax belongs to the WebzzConnect API and MCP, not to n8n fields. WebzzConnect renders each variable value as a template against the contact, inbox, account and sender, so prefer the contact's own fields (after a Get Contact step) over raw form answers from the trigger. The email is logged in the contact's conversation, like a message sent from the dashboard.
+
 ## Errors you may see
 
 | Code | What it means | What to do |
@@ -139,6 +146,9 @@ The connected person or virtual agent needs access to the data behind each event
 | `[422] handoff_note_invalid` | The hand-off note must be 1 to 500 characters. | Shorten it. |
 | `handoff_one_target` | A virtual agent hands off to one target. | Choose an agent or a team, not both. |
 | `assign_no_target` | No person or virtual agent was chosen (or the ID was 0). | Pick one, or use Unassign. |
+| `[422] template_not_found` | The inbox has no email template with this name (Email Template Send). | Pick the template from the list, or check its name. Nothing was sent. |
+| `[422] missing_variables`, `invalid_variables` | A template variable has no value, or a value WebzzConnect can't render. The message names the variables. | Fill or fix the named variables. Nothing was sent. |
+| `[422] contact_no_email` | The contact has no email address (Email Template Send). | Add an email address to the contact. Nothing was sent. |
 | `[422]` on a contact | The contact may exist but this virtual agent sees only the contacts of conversations it handles. | Use an account key or an "as me" connection. |
 
 ## Rate limits
@@ -148,6 +158,8 @@ WebzzConnect allows 600 requests per minute per connection, and contact search i
 ## Example workflows
 
 - [WhatsApp sales chatbot with hand-off](examples/whatsapp-sales-flow.json): a menu of reply buttons, a pricing link button, a demo-slot list, and a hand-off to your team with a note. It answers only conversations its virtual agent holds (it checks Connection → Get Info), and a button tapped at the wrong step does nothing. To use it, copy the file's contents and paste them into the n8n editor, or use **Import from URL** with the file's raw GitHub link. Setup steps are in the sticky note inside the workflow.
+
+- [New lead: WhatsApp template and welcome email](examples/lead-whatsapp-and-email.json): when a deal is created (for example by a lead form), the lead gets a WhatsApp template and a welcome email from an email template. Pick your inboxes and templates in the two send nodes. Setup steps are in the sticky note inside the workflow.
 
 ## Compatibility
 
