@@ -281,7 +281,8 @@ export function readErrorInfo(error: unknown): ErrorInfo {
 		const direct = bodyObject.message ?? bodyObject.error_description ?? bodyObject.error;
 		if (typeof direct === 'string') message = direct;
 		else if (Array.isArray(bodyObject.errors)) message = (bodyObject.errors as string[]).join(', ');
-	} else if (typeof body === 'string') {
+	} else if (typeof body === 'string' && !body.trimStart().startsWith('<')) {
+		// A page (a proxy's or a firewall's HTML) says nothing a person can act on: n8n's text stays.
 		message = body;
 	}
 

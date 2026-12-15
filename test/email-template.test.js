@@ -430,3 +430,10 @@ for (const wrapped of [false, true]) test(`R6${wrapped ? ' (n8n-wrapped errors)'
 	assert.ok(!error.message.includes('<html'), error.message);
 	assert.match(error.message, /bad gateway/i);
 });
+
+for (const wrapped of [false, true]) test(`R7${wrapped ? ' (n8n-wrapped errors)' : ''}: a firewall's HTML 403 page is neither in the message nor in the description`, async () => {
+	const page = '<!DOCTYPE html><html><body>Access denied by firewall</body></html>';
+	const { error } = await failure({}, { wrapped, handler: () => refusal(403, page) });
+	assert.ok(!`${error.message} ${error.description}`.includes('<html'), `${error.message} | ${error.description}`);
+	assert.match(error.message, /^\[403\] This connection can't send in this inbox\./);
+});
