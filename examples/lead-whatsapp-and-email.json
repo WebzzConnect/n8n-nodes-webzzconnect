@@ -1,0 +1,146 @@
+{
+  "name": "New lead: WhatsApp template and welcome email",
+  "nodes": [
+    {
+      "id": "545f4f1d-8420-4305-a7ed-2eafa2fe53c2",
+      "name": "Note 0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        -40
+      ],
+      "parameters": {
+        "content": "## New lead: WhatsApp template + email\n\nWhen a deal is created (for example by a lead form), the lead gets a WhatsApp template and a welcome email.\n\nSetup: 1. Connect a WebzzConnect credential with the `conversations:reply` permission. 2. In **Send WhatsApp welcome**, pick your WhatsApp inbox and an approved template, then map its fields. 3. In **Send welcome email**, pick your email inbox and an email template, then map each variable. 4. Activate the workflow.\n\nVariables use n8n expressions with a fallback, e.g. `{{ $('New deal').item.json.contact.name || 'there' }}`. WebzzConnect renders each value as a template against the contact, so prefer the contact's own fields over raw form answers.",
+        "width": 560,
+        "height": 320
+      }
+    },
+    {
+      "id": "c01323e5-3001-437f-bb28-451c3003ccbc",
+      "name": "New deal",
+      "type": "@webzzconnect/n8n-nodes-webzzconnect.webzzConnectTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "authentication": "apiKey",
+        "events": [
+          "deal_created"
+        ],
+        "pipelineIds": []
+      },
+      "webhookId": "f1af299e-65ea-4370-881e-0bad5318656f"
+    },
+    {
+      "id": "8903027d-b17f-4c0b-b40c-6dc26a6a27be",
+      "name": "Send WhatsApp welcome",
+      "type": "@webzzconnect/n8n-nodes-webzzconnect.webzzConnect",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "authentication": "apiKey",
+        "resource": "whatsAppTemplate",
+        "operation": "send",
+        "inboxId": "",
+        "contactId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('New deal').item.json.contact.id }}"
+        },
+        "template": "welcome_lead::en",
+        "templateFields": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "body_1": "={{ $('New deal').item.json.contact.name || 'there' }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "body_1",
+              "displayName": "Body Variable 1",
+              "required": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "59095343-2265-4578-8eb9-b1de9114a61f",
+      "name": "Send welcome email",
+      "type": "@webzzconnect/n8n-nodes-webzzconnect.webzzConnect",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "authentication": "apiKey",
+        "resource": "emailTemplate",
+        "operation": "send",
+        "inboxId": "",
+        "contactId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('New deal').item.json.contact.id }}"
+        },
+        "template": "welcome_email",
+        "templateFields": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "first_name": "={{ $('New deal').item.json.contact.name || 'there' }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "first_name",
+              "displayName": "first_name",
+              "required": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false,
+              "display": true,
+              "type": "string"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "connections": {
+    "New deal": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp welcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp welcome": {
+      "main": [
+        [
+          {
+            "node": "Send welcome email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

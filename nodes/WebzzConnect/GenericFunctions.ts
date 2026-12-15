@@ -84,6 +84,8 @@ export interface ErrorInfo {
 	status?: number;
 	message: string;
 	retryAfter?: string;
+	/** The scopes a 403 insufficient_scope challenge names (WWW-Authenticate `scope="a b"`). */
+	missingScopes?: string[];
 	body?: IDataObject;
 }
 
@@ -279,27 +281,51 @@ export function readErrorInfo(error: unknown): ErrorInfo {
 		const direct = bodyObject.message ?? bodyObject.error_description ?? bodyObject.error;
 		if (typeof direct === 'string') message = direct;
 		else if (Array.isArray(bodyObject.errors)) message = (bodyObject.errors as string[]).join(', ');
-	} else if (typeof body === 'string') {
+	} else if (typeof body === 'string' && !body.trimStart().startsWith('<')) {
+		// A page (a proxy's or a firewall's HTML) says nothing a person can act on: n8n's text stays.
 		message = body;
 	}
 
 	const headers = (response?.headers ?? {}) as IDataObject;
 	const retryAfter = headers['retry-after'] ?? headers['Retry-After'];
+	const challenge = String(headers['www-authenticate'] ?? headers['WWW-Authenticate'] ?? '');
+	const scopeList = /scope="([^"]*)"/.exec(challenge)?.[1].trim();
 
 	return {
 		status: Number.isFinite(status) ? status : undefined,
 		message: message || err.description || err.message || 'WebzzConnect gave no details about what went wrong',
 		retryAfter: retryAfter !== undefined ? String(retryAfter) : undefined,
+		missingScopes: scopeList ? scopeList.split(/\s+/) : undefined,
 		body: bodyObject,
 	};
+}
+
+/**
+ * A NodeApiError carrying our message. n8n already wraps a failed request in a NodeApiError, and
+ * re-wrapping one hands back the original with the options ignored, so they are set on it here.
+ */
+export function toApiError(
+	node: INode,
+	error: unknown,
+	options: { message?: string; description?: string; httpCode?: string; itemIndex?: number },
+): NodeApiError {
+	const apiError = new NodeApiError(node, error as JsonObject, options);
+	if (options.message) apiError.message = options.message;
+	if (options.httpCode) apiError.httpCode = options.httpCode;
+	// NodeApiError also replaces a given description with the response body's `message`: keep ours.
+	if (options.description) apiError.description = options.description;
+	if (options.itemIndex !== undefined) apiError.context.itemIndex = options.itemIndex;
+	return apiError;
 }
 
 /** Turns an API failure into a readable NodeApiError. */
 export function handleApiError(this: WzContext, error: unknown): never {
 	if (error instanceof NodeOperationError) throw error;
 	const info = readErrorInfo(error);
-	const options: { message: string; description?: string; httpCode?: string } = {
-		message: info.message,
+	// A body that isn't JSON (a proxy's 502/503/504 page during a deploy) is no headline: n8n's own
+	// text for the status ("Bad gateway", "Service unavailable ... retry") stays.
+	const options: { message?: string; description?: string; httpCode?: string } = {
+		message: info.body ? info.message : undefined,
 	};
 	if (info.status !== undefined) options.httpCode = String(info.status);
 
@@ -331,10 +357,7 @@ export function handleApiError(this: WzContext, error: unknown): never {
 		options.description =
 			'The WebzzConnect API key or access token was rejected. Check the API key (it may have been revoked), or reconnect the OAuth credential. A password change in WebzzConnect revokes OAuth connections.';
 	}
-	const apiError = new NodeApiError(this.getNode(), error as JsonObject, options);
-	// NodeApiError replaces a given description with the response body's `message`: keep ours.
-	if (options.description) apiError.description = options.description;
-	throw apiError;
+	throw toApiError(this.getNode(), error, options);
 }
 
 /**

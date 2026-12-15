@@ -16,6 +16,10 @@ import { contactFields, contactOperations } from './descriptions/ContactDescript
 import { conversationFields, conversationOperations } from './descriptions/ConversationDescription';
 import { dealFields, dealOperations } from './descriptions/DealDescription';
 import {
+	emailTemplateFields,
+	emailTemplateOperations,
+} from './descriptions/EmailTemplateDescription';
+import {
 	whatsAppTemplateFields,
 	whatsAppTemplateOperations,
 } from './descriptions/WhatsAppTemplateDescription';
@@ -41,6 +45,7 @@ import {
 	simplifyConversation,
 	simplifyDeal,
 	stripInternalKeys,
+	toApiError,
 	unwrapContact,
 	wzApiRequest,
 	wzPaginate,
@@ -838,6 +843,134 @@ async function sendWhatsAppTemplate(this: IExecuteFunctions, i: number): Promise
 	return conversation;
 }
 
+interface EmailTemplate {
+	name?: string;
+	subject?: string;
+	source?: string;
+	variables?: string[];
+}
+
+const EMAIL_INBOX_LABEL = 'Email Inbox Name or ID';
+
+/**
+ * The sendable email templates of an inbox. WebzzConnect sends only its own (`local`) templates, so
+ * templates synced from a provider are left out. The inbox id is checked before it enters the path.
+ */
+async function fetchEmailTemplates(this: Ctx, inboxId: unknown): Promise<EmailTemplate[]> {
+	const id = pathId.call(this, inboxId, EMAIL_INBOX_LABEL);
+	const templates = asArray(
+		await wzApiRequest.call(this, 'GET', `/inboxes/${id}/email_templates`),
+	) as EmailTemplate[];
+	return templates.filter((template) => (template.source ?? 'local') === 'local');
+}
+
+/**
+ * A 403 on the email send says what the send needs. Sending to a contact takes the Reply permission
+ * (conversations:reply) and reading that contact (contacts:view), in an inbox the connection may use.
+ * insufficient_scope names the missing scopes in its WWW-Authenticate challenge; forbidden (a role
+ * without the permission, or an inbox-limited key) does not say which, so the needs are listed.
+ */
+function emailSendForbidden(code: string, missingScopes: string[] | undefined): string | undefined {
+	if (code === 'insufficient_scope') {
+		const scopes = missingScopes?.length
+			? missingScopes.join(', ')
+			: 'conversations:reply and contacts:view';
+		return `[403] This connection can't send this email: its access lacks ${scopes}. Add the missing scopes to the API key, or reconnect OAuth and approve them. Nothing was sent. (insufficient_scope)`;
+	}
+	if (code === 'forbidden') {
+		return "[403] This connection can't send in this inbox. For a person or a virtual agent, its role needs Reply on Conversations and View on Contacts, plus access to this inbox. For an inbox-limited API key, add this inbox to the key. Nothing was sent. (forbidden)";
+	}
+	return undefined;
+}
+
+const isBlank = (value: unknown) =>
+	value === undefined || value === null || String(value).trim() === '';
+
+/**
+ * The variable values to send: the name/value pairs when any are filled (an expression-mapped
+ * template), otherwise the mapper's fields. Every variable must have a value, checked before any
+ * request: the error names the variable, never a value.
+ */
+function emailTemplateValues(this: IExecuteFunctions, i: number): Record<string, string> {
+	const empty = (name: string) =>
+		new NodeOperationError(
+			this.getNode(),
+			`Variable '${name}' is empty. Every template variable needs a value. Nothing was sent for this item`,
+			{ itemIndex: i },
+		);
+	const values: Record<string, string> = {};
+
+	const pairs = (this.getNodeParameter('variables.values', i, []) as IDataObject[]).filter(
+		(entry) => !isBlank(entry.name),
+	);
+	if (pairs.length > 0) {
+		for (const entry of pairs) {
+			const name = String(entry.name).trim();
+			if (isBlank(entry.value)) throw empty(name);
+			values[name] = String(entry.value);
+		}
+		return values;
+	}
+
+	const mapper = this.getNodeParameter('templateFields', i, {}) as IDataObject;
+	const mapped = (mapper.value as IDataObject | null) ?? {};
+	const schema = (mapper.schema as Array<{ id?: string }> | undefined) ?? [];
+	const names = new Set([
+		...schema.map((field) => String(field.id ?? '')).filter(Boolean),
+		...Object.keys(mapped),
+	]);
+	for (const name of names) {
+		if (isBlank(mapped[name])) throw empty(name);
+		values[name] = String(mapped[name]);
+	}
+	return values;
+}
+
+async function sendEmailTemplate(this: IExecuteFunctions, i: number): Promise<IDataObject> {
+	const inboxId = pathId.call(this, this.getNodeParameter('inboxId', i), EMAIL_INBOX_LABEL);
+	const contactId = idParam.call(this, 'contactId', i);
+	// A blank name is left to the server, which refuses it as template_not_found.
+	const name = String(this.getNodeParameter('template', i) ?? '').trim();
+	const values = emailTemplateValues.call(this, i);
+
+	const body: IDataObject = {
+		inbox_id: inboxId,
+		contact_id: contactId,
+		message: { template_params: { name, processed_params: { body: values } } },
+	};
+	const status = this.getNodeParameter('initialStatus', i, '') as string;
+	if (status) body.status = status;
+
+	// The server decides everything else (template, variables, email address, permission, tenant):
+	// its refusals pass through, and an id it can't see reads as not found.
+	try {
+		return asObject(await wzRawRequest.call(this, 'POST', '/conversations', { body }));
+	} catch (error) {
+		const info = readErrorInfo(error);
+		// Other coded 403s (e.g. feature_disabled: the plan) keep their own message below.
+		const code = String(info.body?.error_code ?? info.body?.error ?? '') || 'forbidden';
+		const forbidden =
+			info.status === 403 ? emailSendForbidden(code, info.missingScopes) : undefined;
+		if (forbidden) {
+			throw toApiError(this.getNode(), error, {
+				message: forbidden,
+				description: `WebzzConnect answered: ${info.message}`,
+				httpCode: '403',
+				itemIndex: i,
+			});
+		}
+		if (info.status === 404) {
+			throw toApiError(this.getNode(), error, {
+				message:
+					'Not found: check the inbox, contact and template IDs belong to this account. Nothing was sent',
+				httpCode: '404',
+				itemIndex: i,
+			});
+		}
+		return handleApiError.call(this, error);
+	}
+}
+
 /** The Simplify mapping of a read operation, or undefined when the operation has none. */
 function simplifierFor(
 	resource: string,
@@ -879,7 +1012,8 @@ export class WebzzConnect implements INodeType {
 		version: [1, 1.1, 1.2],
 		defaultVersion: 1.2,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Work with contacts, deals, conversations and WhatsApp templates in WebzzConnect',
+		description:
+			'Work with contacts, deals, conversations, WhatsApp templates and email templates in WebzzConnect',
 		defaults: { name: 'WebzzConnect' },
 		usableAsTool: true,
 		inputs: [NodeConnectionTypes.Main],
@@ -908,6 +1042,7 @@ export class WebzzConnect implements INodeType {
 					{ name: 'Contact', value: 'contact' },
 					{ name: 'Conversation', value: 'conversation' },
 					{ name: 'Deal', value: 'deal' },
+					{ name: 'Email Template', value: 'emailTemplate' },
 					{ name: 'WhatsApp Template', value: 'whatsAppTemplate' },
 				],
 				default: 'contact',
@@ -921,6 +1056,8 @@ export class WebzzConnect implements INodeType {
 			...conversationFields,
 			...whatsAppTemplateOperations,
 			...whatsAppTemplateFields,
+			...emailTemplateOperations,
+			...emailTemplateFields,
 		],
 	};
 
@@ -1073,6 +1210,26 @@ export class WebzzConnect implements INodeType {
 					})),
 				};
 			},
+
+			async getEmailTemplateFields(this: ILoadOptionsFunctions): Promise<ResourceMapperFields> {
+				const inboxId = this.getCurrentNodeParameter('inboxId');
+				const name = String(this.getCurrentNodeParameter('template') ?? '');
+				if (isBlank(inboxId) || !name) return { fields: [] };
+				const template = (await fetchEmailTemplates.call(this, inboxId)).find(
+					(entry) => entry.name === name,
+				);
+				return {
+					fields: (template?.variables ?? []).map((variable) => ({
+						id: variable,
+						displayName: variable,
+						required: true,
+						defaultMatch: false,
+						canBeUsedToMatch: false,
+						display: true,
+						type: 'string',
+					})),
+				};
+			},
 		},
 
 		loadOptions: {
@@ -1178,6 +1335,23 @@ export class WebzzConnect implements INodeType {
 				return inboxes
 					.filter((inbox) => inbox.channel_type === 'Channel::Whatsapp')
 					.map((inbox) => ({ name: String(inbox.name), value: String(inbox.id) }));
+			},
+
+			async getEmailInboxes(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				const inboxes = await fetchInboxes.call(this);
+				return inboxes
+					.filter((inbox) => inbox.channel_type === 'Channel::Email')
+					.map((inbox) => ({ name: String(inbox.name), value: String(inbox.id) }));
+			},
+
+			async getEmailTemplates(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				const inboxId = this.getCurrentNodeParameter('inboxId');
+				if (isBlank(inboxId)) return [];
+				return (await fetchEmailTemplates.call(this, inboxId)).map((template) => ({
+					name: String(template.name),
+					value: String(template.name),
+					description: template.subject ? String(template.subject).slice(0, 200) : undefined,
+				}));
 			},
 
 			async getWhatsAppTemplates(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
@@ -1367,6 +1541,8 @@ export class WebzzConnect implements INodeType {
 					}
 				} else if (resource === 'whatsAppTemplate' && operation === 'send') {
 					result = await sendWhatsAppTemplate.call(this, i);
+				} else if (resource === 'emailTemplate' && operation === 'send') {
+					result = await sendEmailTemplate.call(this, i);
 				}
 
 				let cleaned = stripInternalKeys(result);

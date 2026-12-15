@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- **Send an email template.** New Email Template > **Send**: pick an email inbox, a contact and one of the inbox's email templates (templates made in WebzzConnect; templates synced from Brevo or SendGrid can't be sent this way and aren't listed), and fill one field per template variable. If the template is set by an expression, give the variables as name and value pairs. An empty variable fails the item before anything is sent. WebzzConnect's refusals pass through: `template_not_found`, `missing_variables`, `invalid_variables` and `contact_no_email`. A refused permission says what is missing: the scopes for an API key or OAuth connection, or the role and inbox access for a person or virtual agent. The email is logged in the contact's conversation. The node version is unchanged, so existing nodes gain the resource without edits.
+- New example workflow: a new deal sends the lead a WhatsApp template and a welcome email.
+- **Fixed: the node's own error messages now show.** n8n had already wrapped a refused request, and the node's message was dropped, so a 403 on any operation read "Forbidden - perhaps check your credentials?" instead of what the connection is missing.
+
 ## 0.7.0
 
 - **Node version 1.2.** New WebzzConnect nodes are version 1.2. Workflows made before 0.7.0 keep their version and behave as before.

@@ -1563,7 +1563,7 @@ const description = new WebzzConnect().description;
 
 test('description: Resource lists Connection; ID fields are text before 1.2 and resource locators from 1.2', () => {
 	assert.deepEqual(description.properties.find((p) => p.name === 'resource').options.map((o) => o.value), [
-		'connection', 'contact', 'conversation', 'deal', 'whatsAppTemplate',
+		'connection', 'contact', 'conversation', 'deal', 'emailTemplate', 'whatsAppTemplate',
 	]);
 	for (const name of ['contactId', 'dealId', 'conversationId']) {
 		const variants = description.properties.filter((p) => p.name === name);
