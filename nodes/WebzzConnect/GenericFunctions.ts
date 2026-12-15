@@ -306,10 +306,10 @@ export function readErrorInfo(error: unknown): ErrorInfo {
 export function toApiError(
 	node: INode,
 	error: unknown,
-	options: { message: string; description?: string; httpCode?: string; itemIndex?: number },
+	options: { message?: string; description?: string; httpCode?: string; itemIndex?: number },
 ): NodeApiError {
 	const apiError = new NodeApiError(node, error as JsonObject, options);
-	apiError.message = options.message;
+	if (options.message) apiError.message = options.message;
 	if (options.httpCode) apiError.httpCode = options.httpCode;
 	// NodeApiError also replaces a given description with the response body's `message`: keep ours.
 	if (options.description) apiError.description = options.description;
@@ -321,8 +321,10 @@ export function toApiError(
 export function handleApiError(this: WzContext, error: unknown): never {
 	if (error instanceof NodeOperationError) throw error;
 	const info = readErrorInfo(error);
-	const options: { message: string; description?: string; httpCode?: string } = {
-		message: info.message,
+	// A body that isn't JSON (a proxy's 502/503/504 page during a deploy) is no headline: n8n's own
+	// text for the status ("Bad gateway", "Service unavailable ... retry") stays.
+	const options: { message?: string; description?: string; httpCode?: string } = {
+		message: info.body ? info.message : undefined,
 	};
 	if (info.status !== undefined) options.httpCode = String(info.status);
 

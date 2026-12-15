@@ -423,3 +423,10 @@ for (const wrapped of [false, true]) test(`AC7${wrapped ? ' (n8n-wrapped errors)
 	assert.equal(await lacks('Bearer error="insufficient_scope", scope="conversations:reply contacts:view", resource_metadata="https://x/.well-known/oauth-protected-resource"'), 'conversations:reply, contacts:view');
 	assert.equal(await lacks('Bearer error="insufficient_scope"'), 'conversations:reply and contacts:view');
 });
+
+for (const wrapped of [false, true]) test(`R6${wrapped ? ' (n8n-wrapped errors)' : ''}: a proxy's HTML error page is not the headline; n8n's text for the status stays`, async () => {
+	const page = '<html><body><h1>502 Bad Gateway</h1></body></html>';
+	const { error } = await failure({}, { wrapped, handler: () => refusal(502, page) });
+	assert.ok(!error.message.includes('<html'), error.message);
+	assert.match(error.message, /bad gateway/i);
+});
