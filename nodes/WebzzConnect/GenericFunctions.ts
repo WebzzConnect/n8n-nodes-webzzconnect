@@ -299,6 +299,24 @@ export function readErrorInfo(error: unknown): ErrorInfo {
 	};
 }
 
+/**
+ * A NodeApiError carrying our message. n8n already wraps a failed request in a NodeApiError, and
+ * re-wrapping one hands back the original with the options ignored, so they are set on it here.
+ */
+export function toApiError(
+	node: INode,
+	error: unknown,
+	options: { message: string; description?: string; httpCode?: string; itemIndex?: number },
+): NodeApiError {
+	const apiError = new NodeApiError(node, error as JsonObject, options);
+	apiError.message = options.message;
+	if (options.httpCode) apiError.httpCode = options.httpCode;
+	// NodeApiError also replaces a given description with the response body's `message`: keep ours.
+	if (options.description) apiError.description = options.description;
+	if (options.itemIndex !== undefined) apiError.context.itemIndex = options.itemIndex;
+	return apiError;
+}
+
 /** Turns an API failure into a readable NodeApiError. */
 export function handleApiError(this: WzContext, error: unknown): never {
 	if (error instanceof NodeOperationError) throw error;
@@ -336,10 +354,7 @@ export function handleApiError(this: WzContext, error: unknown): never {
 		options.description =
 			'The WebzzConnect API key or access token was rejected. Check the API key (it may have been revoked), or reconnect the OAuth credential. A password change in WebzzConnect revokes OAuth connections.';
 	}
-	const apiError = new NodeApiError(this.getNode(), error as JsonObject, options);
-	// NodeApiError replaces a given description with the response body's `message`: keep ours.
-	if (options.description) apiError.description = options.description;
-	throw apiError;
+	throw toApiError(this.getNode(), error, options);
 }
 
 /**

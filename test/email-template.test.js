@@ -33,7 +33,11 @@ function extract(value, options) {
 }
 
 /** An execute/load-options context. `handler(method, path, body)` answers each request. */
-function context({ parameters = {}, handler = () => ({ id: 8 }), typeVersion = 1.2, continueOnFail = false, authentication = 'apiKey' }) {
+/**
+ * An execute/load-options context. `wrapped`: refusals are thrown the way n8n-core's
+ * httpRequestWithAuthentication throws them, already wrapped in a NodeApiError.
+ */
+function context({ parameters = {}, handler = () => ({ id: 8 }), typeVersion = 1.2, continueOnFail = false, authentication = 'apiKey', wrapped = false }) {
 	const calls = [];
 	const params = { resource: 'emailTemplate', operation: 'send', ...parameters };
 	const ctx = {
@@ -53,7 +57,7 @@ function context({ parameters = {}, handler = () => ({ id: 8 }), typeVersion = 1
 				if (options.url.endsWith('/api/v1/token_info')) return { account: { id: 7 } };
 				const path = options.url.replace(ACCOUNT, '');
 				const answer = await handler(options.method, path, options.body);
-				if (answer?.httpCode) throw answer;
+				if (answer?.httpCode) throw wrapped ? new NodeApiError(ctx.getNode(), Object.assign(new Error(answer.message), answer)) : answer;
 				return answer;
 			},
 			constructExecutionMetaData: (data) => data,
@@ -241,7 +245,7 @@ test('a blank template name is left to the server: its template_not_found passes
 	assert.match(error.message, /\(template_not_found\)$/);
 });
 
-test('AC3/AC7/AC8/AC9 + M18a/M21: refusals surface the server message and code; one POST only; no secrets', async () => {
+for (const wrapped of [false, true]) test(`AC3/AC7/AC8/AC9 + M18a/M21${wrapped ? ' (n8n-wrapped errors)' : ''}: refusals surface the server message and code; one POST only; no secrets`, async () => {
 	const cases = [
 		[422, { message: 'The template welcome_email was not found in this inbox', error_code: 'template_not_found' }, /^\[422\] The template welcome_email was not found in this inbox \(template_not_found\)$/],
 		[422, { message: 'Missing values for: ad_name', error_code: 'missing_variables' }, /^\[422\] Missing values for: ad_name \(missing_variables\)$/],
@@ -257,7 +261,7 @@ test('AC3/AC7/AC8/AC9 + M18a/M21: refusals surface the server message and code; 
 	for (const [status, body, expected] of cases) {
 		const { error, calls } = await failure(
 			{ templateFields: mapper({ first_name: SECRET_VALUE, ad_name: 'x' }) },
-			{ handler: (method) => (method === 'POST' ? refusal(status, body) : { id: 1 }) },
+			{ wrapped, handler: (method) => (method === 'POST' ? refusal(status, body) : { id: 1 }) },
 		);
 		assert.ok(error instanceof NodeApiError, `${status}`);
 		assert.match(error.message, expected);
@@ -408,10 +412,10 @@ test('AC5: the example workflow\'s sends use real parameters and build the expec
 	]);
 });
 
-test('AC7: insufficient_scope names exactly the scopes the WWW-Authenticate challenge lists', async () => {
+for (const wrapped of [false, true]) test(`AC7${wrapped ? ' (n8n-wrapped errors)' : ''}: insufficient_scope names exactly the scopes the WWW-Authenticate challenge lists`, async () => {
 	const body = { error: 'insufficient_scope', message: 'The access token does not allow this request' };
 	const lacks = async (header) => {
-		const { error, calls } = await failure({}, { handler: () => refusal(403, body, { 'www-authenticate': header }) });
+		const { error, calls } = await failure({}, { wrapped, handler: () => refusal(403, body, { 'www-authenticate': header }) });
 		assert.equal(posts(calls).length, 1);
 		return /its access lacks (.*?)\. Add/.exec(error.message)[1];
 	};

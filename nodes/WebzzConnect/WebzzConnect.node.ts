@@ -8,7 +8,6 @@ import type {
 	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
-	JsonObject,
 	ResourceMapperFields,
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
@@ -46,6 +45,7 @@ import {
 	simplifyConversation,
 	simplifyDeal,
 	stripInternalKeys,
+	toApiError,
 	unwrapContact,
 	wzApiRequest,
 	wzPaginate,
@@ -952,16 +952,15 @@ async function sendEmailTemplate(this: IExecuteFunctions, i: number): Promise<ID
 		const forbidden =
 			info.status === 403 ? emailSendForbidden(code, info.missingScopes) : undefined;
 		if (forbidden) {
-			const apiError = new NodeApiError(this.getNode(), error as JsonObject, {
+			throw toApiError(this.getNode(), error, {
 				message: forbidden,
+				description: `WebzzConnect answered: ${info.message}`,
 				httpCode: '403',
 				itemIndex: i,
 			});
-			apiError.description = `WebzzConnect answered: ${info.message}`;
-			throw apiError;
 		}
 		if (info.status === 404) {
-			throw new NodeApiError(this.getNode(), error as JsonObject, {
+			throw toApiError(this.getNode(), error, {
 				message:
 					'Not found: check the inbox, contact and template IDs belong to this account. Nothing was sent',
 				httpCode: '404',
