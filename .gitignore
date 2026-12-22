@@ -1,3 +1,8 @@
 node_modules
 dist
 *.tgz
+AGENTS.md
+CLAUDE.md
+.agents/
+.claude/
+docs/
